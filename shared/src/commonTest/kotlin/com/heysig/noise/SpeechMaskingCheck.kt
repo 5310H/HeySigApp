@@ -8,11 +8,16 @@ fun main() {
     fun feed(severity:MaskingSeverity,current:Int=1,start:Long=1000,initial:MaskingState=MaskingState(),config:NoiseSettings=settings,mapping:MaskingChoices=choices,guard:NoiseSafety=safe):MaskingDecision {
         var state=initial;var last=MaskingDecision(state,reason="")
         val checks=when(severity) { MaskingSeverity.QUIET,MaskingSeverity.CLEAR -> 2;MaskingSeverity.HEAVY -> 5;else -> 3 }
-        for(i in 0 until checks) { val t=start+i*10000;last=observeMasking(state,evidence(severity),t,t+20,config,mapping,guard,current);state=last.state }
+        for(i in 0 until checks) {
+            val t=start+i*10000
+            last=observeMasking(state,evidence(severity),t,t+20,config,mapping,guard,current)
+            state=last.state
+            if(last.proposed!=null) break
+        }
         return last
     }
     check(feed(MaskingSeverity.MODERATE).proposed==2)
-    check(feed(MaskingSeverity.HEAVY).proposed==3)
+    check(feed(MaskingSeverity.HEAVY).proposed==2)
     check(feed(MaskingSeverity.CLEAR,current=3).proposed==1)
     check(feed(MaskingSeverity.QUIET,current=3).proposed==1)
     check(feed(MaskingSeverity.CLEAR).proposed==null)
@@ -20,16 +25,25 @@ fun main() {
     val tv=choices.copy(television=5,watchingTv=true)
     check(feed(MaskingSeverity.CLEAR,mapping=tv).proposed==null)
     check(feed(MaskingSeverity.MODERATE,mapping=tv).proposed==2)
-    check(feed(MaskingSeverity.HEAVY,mapping=tv).proposed==3)
+    check(feed(MaskingSeverity.HEAVY,mapping=tv).proposed==2)
     check(feed(MaskingSeverity.UNKNOWN,current=5,mapping=tv).proposed==null)
     check(feed(MaskingSeverity.CLEAR,current=5,mapping=tv).proposed==1)
-    check(feed(MaskingSeverity.HEAVY,current=5,mapping=tv).proposed==3)
+    check(feed(MaskingSeverity.HEAVY,current=5,mapping=tv).proposed==2)
     check(feed(MaskingSeverity.QUIET,current=5,mapping=tv).proposed==1)
     check(feed(MaskingSeverity.QUIET,current=5,mapping=tv.copy(everyday=null)).proposed==null)
     check(feed(MaskingSeverity.CLEAR,current=2,mapping=tv,guard=safe.copy(protectedPrograms=setOf(1))).proposed==null)
     check(feed(MaskingSeverity.HEAVY,mapping=tv,config=settings.copy(sleepProgram=3)).proposed==null)
     check(feed(MaskingSeverity.HEAVY,mapping=tv,guard=safe.copy(manualOverride=true)).proposed==null)
     check(feed(MaskingSeverity.HEAVY,mapping=tv,guard=safe.copy(audioFree=false)).proposed==null)
+    // Heavy evidence from Universal first selects Noisy, then requires a fresh
+    // post-cooldown run of five Heavy checks before Very Noisy.
+    val firstStage=feed(MaskingSeverity.HEAVY,current=1)
+    check(firstStage.proposed==2 && firstStage.reason=="Confirmed Noisy step before Very Noisy")
+    val afterNoisy=completeMasking(firstStage.state,firstStage.state.token,true,firstStage.state.lastCapture!!+1000)
+    val noisyChangedAt=afterNoisy.lastSuccess ?: error("Successful Noisy step must record its completion time")
+    check(feed(MaskingSeverity.HEAVY,current=2,start=noisyChangedAt+59000,initial=afterNoisy).proposed==null)
+    val escalation=feed(MaskingSeverity.HEAVY,current=2,start=noisyChangedAt+61000,initial=afterNoisy)
+    check(escalation.proposed==3 && escalation.state.count==5)
     // Full staged session: Universal -> Noisy -> Very Noisy -> Universal.
     var session=MaskingState()
     var current=3
@@ -48,7 +62,7 @@ fun main() {
     check(observeMasking(quietStart.state,evidence(MaskingSeverity.CLEAR),14000,14020,settings,tv,safe,3).proposed==1)
     val uncertain=observeMasking(quietStart.state,evidence(MaskingSeverity.UNKNOWN),14000,14020,settings,choices,safe,3)
     check(observeMasking(uncertain.state,evidence(MaskingSeverity.CLEAR),27000,27020,settings,choices,safe,3).proposed==null)
-    check(feed(MaskingSeverity.HEAVY,mapping=tv.copy(watchingTv=false)).proposed==3)
+    check(feed(MaskingSeverity.HEAVY,mapping=tv.copy(watchingTv=false)).proposed==2)
     check(runCatching { choices.copy(watchingTv=true) }.isFailure)
     check(runCatching { choices.copy(television=7) }.isFailure)
     check(feed(MaskingSeverity.MODERATE,mapping=choices.copy(noisy=null)).proposed==null)
@@ -57,22 +71,24 @@ fun main() {
     check(feed(MaskingSeverity.HEAVY,guard=safe.copy(audioFree=false)).proposed==null)
     check(feed(MaskingSeverity.HEAVY,guard=safe.copy(protectedPrograms=setOf(3))).proposed==null)
     check(feed(MaskingSeverity.MODERATE,current=3,guard=safe.copy(protectedPrograms=setOf(3))).proposed==null)
-    check(feed(MaskingSeverity.HEAVY,guard=NoiseSafety(audioFree=true,microphoneSession=true)).proposed==3)
+    check(feed(MaskingSeverity.HEAVY,guard=NoiseSafety(audioFree=true,microphoneSession=true)).proposed==2)
     check(feed(MaskingSeverity.HEAVY,guard=NoiseSafety(audioFree=true)).proposed==null)
-    var heavy=MaskingState();var heavyDecision=MaskingDecision(heavy,reason="")
+    var heavy=afterNoisy;var heavyDecision=MaskingDecision(heavy,reason="")
+    val heavyStart=noisyChangedAt+61000
     for(i in 0..3) {
-        val t=1000L+i*10000
-        heavyDecision=observeMasking(heavy,evidence(MaskingSeverity.HEAVY),t,t+20,settings,choices,safe,1)
+        val t=heavyStart+i*10000
+        heavyDecision=observeMasking(heavy,evidence(MaskingSeverity.HEAVY),t,t+20,settings,choices,safe,2)
         heavy=heavyDecision.state
         check(heavyDecision.proposed==null && heavy.count==i+1)
     }
-    heavyDecision=observeMasking(heavy,evidence(MaskingSeverity.HEAVY),41000,41020,settings,choices,safe,1)
+    val veryNoisyTime=heavyStart+40000
+    heavyDecision=observeMasking(heavy,evidence(MaskingSeverity.HEAVY),veryNoisyTime,veryNoisyTime+20,settings,choices,safe,2)
     check(heavyDecision.proposed==3 && heavyDecision.state.count==5)
     // Clear return remains available during the cooldown following a confirmed change.
-    val changed=completeMasking(heavyDecision.state,heavyDecision.state.token,true,42000)
-    val clearFirst=observeMasking(changed,evidence(MaskingSeverity.CLEAR),43000,43020,settings,choices,safe,3)
+    val changed=completeMasking(heavyDecision.state,heavyDecision.state.token,true,veryNoisyTime+1000)
+    val clearFirst=observeMasking(changed,evidence(MaskingSeverity.CLEAR),veryNoisyTime+2000,veryNoisyTime+2020,settings,choices,safe,3)
     check(clearFirst.proposed==null && clearFirst.state.count==1)
-    val clearSecond=observeMasking(clearFirst.state,evidence(MaskingSeverity.QUIET),53000,53020,settings,choices,safe,3)
+    val clearSecond=observeMasking(clearFirst.state,evidence(MaskingSeverity.QUIET),veryNoisyTime+12000,veryNoisyTime+12020,settings,choices,safe,3)
     check(clearSecond.proposed==1)
     val pending=feed(MaskingSeverity.HEAVY).state
     check(feed(MaskingSeverity.HEAVY,initial=pending).proposed==null)
@@ -86,13 +102,13 @@ fun main() {
     check(first.count==1)
     check(observeMasking(first,evidence(MaskingSeverity.MODERATE),1000,1200,settings,choices,safe,1).state.count==0)
     check(observeMasking(first,evidence(MaskingSeverity.MODERATE),2000,34000,settings,choices,safe,1).state.count==0)
-    check(observeMasking(first,evidence(MaskingSeverity.HEAVY),11000,11100,settings,choices,safe,1).state.count==1)
+    check(observeMasking(first,evidence(MaskingSeverity.HEAVY),11000,11100,settings,choices,safe,1).state.count==2)
     check(observeMasking(first,evidence(MaskingSeverity.QUIET),41000,41100,settings,choices,safe,3).state.count==1)
     check(observeMasking(first,evidence(MaskingSeverity.UNKNOWN),11000,11100,settings,choices,safe,1).state.count==0)
     check(observeMasking(first,evidence(MaskingSeverity.MODERATE).copy(score=Double.NaN),11000,11100,settings,choices,safe,1).state.count==0)
     check(observeMasking(first,evidence(MaskingSeverity.MODERATE).copy(score=.4),11000,11100,settings,choices,safe,1).state.count==0)
     check(completeMasking(pending,pending.token,true,1000).halted)
-    check(feed(MaskingSeverity.MODERATE,config=settings.copy(confirmations=1)).proposed==null) // third invocation awaits pending completion, never sends twice
+    check(feed(MaskingSeverity.MODERATE,initial=pending,config=settings.copy(confirmations=1)).proposed==null)
     val two=observeMasking(first,evidence(MaskingSeverity.MODERATE),11000,11100,settings.copy(confirmations=1),choices,safe,1)
     check(two.proposed==2) // at least two even with a one-check legacy preference
     check(!SpeechMaskingValidation.qualified() && !EnvironmentReleaseGate.qualified())

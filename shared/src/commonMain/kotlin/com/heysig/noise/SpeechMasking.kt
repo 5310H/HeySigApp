@@ -169,7 +169,14 @@ fun observeMasking(previous:MaskingState,evidence:MaskingEvidence,capturedAt:Lon
     if(!evidence.score.isFinite() || evidence.score !in 0.0..1.0 ||
         (evidence.severity !in listOf(MaskingSeverity.UNKNOWN,MaskingSeverity.QUIET) && evidence.score<.65)) return hold("Invalid or weak masking evidence")
     if(!isFreshNoiseSample(capturedAt,deliveredAt,settings.freshnessSeconds) || previous.lastCapture?.let { capturedAt<=it }==true) return hold("Delayed or repeated sample; checking again")
-    val target=choices.target(evidence) ?: return hold(if(evidence.severity==MaskingSeverity.UNKNOWN) evidence.reason else "No program chosen for this situation; keeping current program")
+    val requestedTarget=choices.target(evidence) ?: return hold(if(evidence.severity==MaskingSeverity.UNKNOWN) evidence.reason else "No program chosen for this situation; keeping current program")
+    if(requestedTarget==settings.sleepProgram || requestedTarget in safety.protectedPrograms) return hold("Therapy stays under manual control")
+    val noisyStep=evidence.severity==MaskingSeverity.HEAVY &&
+        requestedTarget==choices.veryNoisy &&
+        choices.noisy!=null && choices.noisy!=choices.everyday &&
+        choices.noisy!=choices.veryNoisy &&
+        lastRequested!=choices.noisy && lastRequested!=choices.veryNoisy
+    val target=if(noisyStep) choices.noisy else requestedTarget
     if(target==settings.sleepProgram || target in safety.protectedPrograms) return hold("Therapy stays under manual control")
     // A confirmed clear return is a safety-improving downshift, so do not make
     // the user wait through the upward-change cooldown. It still needs two
@@ -193,10 +200,12 @@ fun observeMasking(previous:MaskingState,evidence:MaskingEvidence,capturedAt:Lon
     val sameTarget=if(previous.candidateTarget!=null) previous.candidateTarget==target else previous.severity?.let { choices.target(it)==target }==true
     val count=if(fresh && sameTarget) minOf(needed,previous.count+1) else 1
     val next=previous.copy(severity=evidence.severity,count=count,lastCapture=capturedAt,candidateTarget=target)
-    if(count<needed) return MaskingDecision(next,reason="Checking again: $count of $needed")
+    if(count<needed) return MaskingDecision(next,reason=if(noisyStep)
+        "Confirming Noisy before Very Noisy: $count of $needed" else "Checking again: $count of $needed")
     if(target==lastRequested) return MaskingDecision(next,reason="Current program already matches")
     require(previous.token<Long.MAX_VALUE)
-    return MaskingDecision(next.copy(pending=target,token=previous.token+1),target,"Confirmed proposal")
+    return MaskingDecision(next.copy(pending=target,token=previous.token+1),target,
+        if(noisyStep) "Confirmed Noisy step before Very Noisy" else "Confirmed proposal")
 }
 fun completeMasking(previous:MaskingState,token:Long,success:Boolean,now:Long):MaskingState {
     require(now>=0)
