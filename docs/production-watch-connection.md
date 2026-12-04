@@ -33,11 +33,13 @@ Development phone and watch now share `com.heysig.batteryprototype` and the exis
 6. **Stop** is a fresh request, not a retry. It preserves the interrupted
    operation's lookup identifier. **Check last result** retrieves only the
    retained reply; it never resends the original command.
-7. Leaving the phone app disconnects and cancels playback/capture. Leaving the
-   manual watch screen abandons its callbacks without replay. An explicitly
-   started Shake voice foreground session continues until Stop or expiry. Reconnect explicitly after
-   interruption. The Shake voice session reconnects to the selected phone per turn without a
-   chooser and performs bounded recognition without opening another Activity.
+7. Leaving or locking the phone app disconnects and cancels playback/capture.
+   The selected phone stays saved; returning to the foreground re-advertises it.
+   The watch keeps its selected phone and performs a read-only readiness probe
+   when its app resumes, without replaying commands. Leaving the manual watch
+   screen abandons its callbacks without replay. An explicitly started Shake
+   voice foreground session continues until Stop or expiry and reconnects to
+   the selected phone per turn without a chooser.
    Returned words expire after 15 seconds, including grant time; invalid or
    cancelled recognition sends nothing;
    ambiguous commands and restoration retain the phone's existing confirmations.

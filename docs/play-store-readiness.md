@@ -1,5 +1,14 @@
 # Google Play readiness — audited October 16, 2026
 
+December 3: phone/watch speech selects an English TTS voice only when its
+installed provider clearly tags it as male; otherwise it retains the device
+voice. Watch prompts use reduced utterance volume without changing system media
+volume. Spoken timed Therapy requests go through the existing phone review and
+confirmation path. The ordinary watch connection remains foreground/unlocked;
+saved selection and read-only readiness recovery do not queue or replay actions.
+Recheck provider/network disclosures and physical watch usability before release.
+No Play submission or approval is claimed.
+
 November 16: combined ten-second TV/noise analysis and explicitly reviewed, bounded sound-summary memory change microphone duty and retained data. See the [service amendment](speech-automatic-background-design-2026-11-09.md) and [actual validation record](acceptance/combined-automatic-2026-11-16.md). Recheck foreground-service declarations, privacy/Data safety, data export/deletion and real battery/physical results before release. No target SDK, aid transport or signing identity change. This development update does not prepare a Play submission.
 
 

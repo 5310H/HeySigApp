@@ -14,6 +14,8 @@ import androidx.wear.ongoing.OngoingActivity
 import com.heysig.companion.PrivacyNotice
 import com.heysig.voice.*
 import com.heysig.voice.WatchVoiceTurn.Stage.*
+import com.heysig.app.selectMaleEnglishVoice
+import com.heysig.app.watchSpeechParameters
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
@@ -62,6 +64,7 @@ class WatchVoiceSessionService : Service(), SensorEventListener {
                 speechInitCode=result
                 speechLanguageCode=if(result==TextToSpeech.SUCCESS) speech?.setLanguage(Locale.US) else null
                 speechReady=result==TextToSpeech.SUCCESS && (speechLanguageCode ?: -1)>=TextToSpeech.LANG_AVAILABLE
+                if(speechReady) speech?.selectMaleEnglishVoice()
                 speechEvent=if(speechReady) "ready" else "unavailable"
             }
         }
@@ -137,7 +140,7 @@ class WatchVoiceSessionService : Service(), SensorEventListener {
             if(reply.optString("phase")!="READY") { endTurn(reply.optString("text","Phone unavailable"),speak=true);return@connect }
             if(!turn.advance(id,CONNECTING,PROMPTING)) return@connect
             publish(if(choices.prompts) "Say a command" else "Ready to listen")
-            speakIf("Say a command",choices.prompts) { listen(id) }
+            speakIf("Say a command",choices.prompts,prompt=true) { listen(id) }
         }
     }
     private fun listen(id: Long) {
@@ -223,23 +226,23 @@ class WatchVoiceSessionService : Service(), SensorEventListener {
             finishVoiceFeedback()
             publish(text)
             val prompt=answer.optBoolean("prompt",answer.optString("phase")=="CLARIFY")
-            speakIf(text,if(prompt) choices.prompts else choices.responses) { endTurn(text) }
+            speakIf(text,if(prompt) choices.prompts else choices.responses,prompt) { endTurn(text) }
         }
     }
-    private fun speakIf(text: String,enabled: Boolean,done: ()->Unit) {
+    private fun speakIf(text: String,enabled: Boolean,prompt: Boolean=false,done: ()->Unit) {
         if(!enabled) { done();return }
         val id=UUID.randomUUID().toString()
         utterance=id;afterSpeech=done
-        startSpeech(id,text,0)
+        startSpeech(id,text,prompt,0)
     }
-    private fun startSpeech(id: String,text: String,attempt: Int) {
+    private fun startSpeech(id: String,text: String,prompt: Boolean,attempt: Int) {
         if(utterance!=id || stopping) return
         if(!speechReady && attempt<15) {
-            handler.postDelayed({ startSpeech(id,text,attempt+1) },200);return
+            handler.postDelayed({ startSpeech(id,text,prompt,attempt+1) },200);return
         }
         if(!speechReady) { speechEvent="unavailable";publish("$status · Watch speech output unavailable");finishSpeech(id);return }
         speechEvent="queued"
-        if(speech?.speak(text,TextToSpeech.QUEUE_FLUSH,null,id)!=TextToSpeech.SUCCESS) { speechEvent="enqueue_failed";finishSpeech(id) }
+        if(speech?.speak(text,TextToSpeech.QUEUE_FLUSH,watchSpeechParameters(prompt),id)!=TextToSpeech.SUCCESS) { speechEvent="enqueue_failed";finishSpeech(id) }
         else handler.postDelayed({ finishSpeech(id) },if(turn.stage==PROMPTING) 5_000 else 25_000)
     }
     private fun finishSpeech(id: String?) {

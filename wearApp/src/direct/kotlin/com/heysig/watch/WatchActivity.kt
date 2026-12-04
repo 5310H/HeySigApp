@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.view.ViewGroup
 import android.widget.*
+import com.heysig.app.selectMaleEnglishVoice
+import com.heysig.app.watchSpeechParameters
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
@@ -53,6 +55,7 @@ class WatchActivity : Activity(), MessageClient.OnMessageReceivedListener {
     private lateinit var layout: LinearLayout
     private var speech: TextToSpeech? = null
     private var speechReady = false
+    private var maleEnglishVoice = false
     private var speechIssue = "Speech engine is starting. Try again shortly."
 
     override fun onCreate(state: Bundle?) {
@@ -63,6 +66,7 @@ class WatchActivity : Activity(), MessageClient.OnMessageReceivedListener {
             runOnUiThread {
                 val language = if(result == TextToSpeech.SUCCESS) speech?.setLanguage(Locale.US) else null
                 speechReady = language != null && language >= TextToSpeech.LANG_AVAILABLE
+                maleEnglishVoice = speechReady && speech?.selectMaleEnglishVoice() == true
                 speechIssue = if(result != TextToSpeech.SUCCESS) "Speech engine unavailable. Check watch text-to-speech settings."
                     else "English speech data unavailable. Check watch text-to-speech language settings."
                 if(speechReady) speech?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
@@ -192,7 +196,7 @@ class WatchActivity : Activity(), MessageClient.OnMessageReceivedListener {
     }
     private fun speechOptions() {
         AlertDialog.Builder(this).setTitle("Speech follows your phone")
-            .setMessage("Change Voice prompts and Spoken responses in HeySig on the phone. The watch reads both switches before each command and reply; there are no separate watch speech switches.")
+            .setMessage("Change Voice prompts and Spoken responses in HeySig on the phone. The watch reads both switches before each command and reply; there are no separate watch speech switches. Watch prompts use reduced volume. ${if(maleEnglishVoice) "A male English voice is selected." else "No clearly tagged male English voice was found; the device voice is used."}")
             .setPositiveButton("Close",null).show()
     }
     override fun onResume() {
@@ -262,7 +266,7 @@ class WatchActivity : Activity(), MessageClient.OnMessageReceivedListener {
         primary.setText(if(canSpeak()) R.string.speak else R.string.connect)
         if(active && (if(prompt) phoneSpeech.prompts else phoneSpeech.responses)) {
             if(!speechReady) showSpeechIssue(speechIssue)
-            else if(speech?.speak(text,TextToSpeech.QUEUE_FLUSH,null,"heysig-result") != TextToSpeech.SUCCESS)
+            else if(speech?.speak(text,TextToSpeech.QUEUE_FLUSH,watchSpeechParameters(prompt),"heysig-result") != TextToSpeech.SUCCESS)
                 showSpeechIssue("Speech output could not start. Check watch text-to-speech settings.")
         }
     }

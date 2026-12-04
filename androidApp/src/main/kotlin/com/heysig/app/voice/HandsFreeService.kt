@@ -76,7 +76,13 @@ class HandsFreeService : Service() {
         super.onCreate()
         val notifications=getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL,"Hands-free listening",NotificationManager.IMPORTANCE_LOW))
-        synthesis=TextToSpeech(this) { speechReady=it==TextToSpeech.SUCCESS; if(speechReady) synthesis?.language=Locale.US }
+        synthesis=TextToSpeech(this) { result ->
+            speechReady=result==TextToSpeech.SUCCESS
+            if(speechReady) synthesis?.apply {
+                setLanguage(Locale.US)
+                selectMaleEnglishVoice()
+            }
+        }
         synthesis?.setOnUtteranceProgressListener(object: android.speech.tts.UtteranceProgressListener() {
             override fun onStart(id: String?) { handler.post { if(id==currentUtterance) speaking=true } }
             override fun onDone(id: String?) { finish(id,true) }
@@ -325,7 +331,9 @@ class HandsFreeService : Service() {
             play(listOf(request),false,reply);return
         }
         com.heysig.sleep.SleepVoice.parse(text,fit)?.let { command ->
-            if(command is com.heysig.sleep.SleepCommand.Now) {
+            if(command is com.heysig.sleep.SleepCommand.Timer) {
+                reply("Open HeySig on the phone to review and start this timed Therapy request. Nothing sent.")
+            } else if(command is com.heysig.sleep.SleepCommand.Now) {
                 val slot=runCatching { runtime.sleepRoutine.target(command.sleep,fit) }.getOrElse { reply(it.message ?: "Review routine first");return }
                 play(listOf(ManualRequest.SelectProgram(slot)),false,reply,command.sleep)
             } else if(command==com.heysig.sleep.SleepCommand.Enable) reply(AutomaticSleepScheduler(this).enable())

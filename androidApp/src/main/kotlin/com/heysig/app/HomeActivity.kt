@@ -48,6 +48,7 @@ class HomeActivity : Activity() {
     private lateinit var status: TextView
     @Volatile private var tts: TextToSpeech? = null
     private var speechReady = false
+    private var maleEnglishVoice = false
     private var foregroundSpeechDeadline=0L
     private var speechId=0L
     private var page = "Home"
@@ -63,6 +64,7 @@ class HomeActivity : Activity() {
     private var saveSetupAction: (() -> Unit)? = null
     private var message = "Ready. Nothing is sent until you ask."
     private var speechSummary: TextView? = null
+    private var speechVoiceSummary: TextView? = null
     private var handsFreeStatus: TextView? = null
     private var voiceSessionStatus: TextView? = null
     private var voiceSessionPresent = false
@@ -77,6 +79,9 @@ class HomeActivity : Activity() {
         "Last program requested: $name (program $slot). Aid receipt is not confirmed."
     } ?: "Last program requested: none recorded."
     private fun speechStatusText() = "Prompts ${if(voiceEnabled("voicePrompts")) "on" else "off"} · Replies ${if(voiceEnabled("spokenResponses")) "on" else "off"}"
+    private fun speechVoiceStatusText() = if(maleEnglishVoice)
+        "Male English voice selected."
+    else "No clearly tagged male English voice found; using the device voice."
     private var backCallback: android.window.OnBackInvokedCallback? = null
     @Volatile private var remoteReply: ((JSONObject) -> Unit)? = null
     private var commandOrigin: String? = null
@@ -220,7 +225,11 @@ class HomeActivity : Activity() {
         androidx.core.view.WindowCompat.enableEdgeToEdge(window)
         tts = TextToSpeech(this) { code ->
             speechReady = code == TextToSpeech.SUCCESS
-            if(speechReady) tts?.language = Locale.US
+            maleEnglishVoice = speechReady && tts?.let { engine ->
+                engine.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE &&
+                    engine.selectMaleEnglishVoice()
+            } == true
+            speechVoiceSummary?.text = speechVoiceStatusText()
         }
         tts?.setOnUtteranceProgressListener(object: android.speech.tts.UtteranceProgressListener() {
             private fun finished(id: String?) { runOnUiThread { if(id=="heysig-result-$speechId") { foregroundSpeechDeadline=0;HandsFreeService.running?.resumeWhenQuiet() } } }
@@ -941,6 +950,7 @@ class HomeActivity : Activity() {
     private fun voicePage() {
         PhoneStyle.heading(this,content,"Speech on phone and watch")
         line("These switches control spoken prompts and replies on both your phone and watch. Both can be Off; text status stays visible. Speech engines may use their network services.")
+        speechVoiceSummary=line(speechVoiceStatusText())
         for((label,key) in listOf("Voice prompts (confirmation and guidance)" to "voicePrompts","Spoken responses (status, results and errors)" to "spokenResponses")) {
             content.addView(CheckBox(this).apply {
                 text = label; isChecked = voiceEnabled(key)
@@ -1438,6 +1448,11 @@ class HomeActivity : Activity() {
             return
         }
         SleepVoice.parse(text,fit)?.let { command ->
+            if(command is SleepCommand.Timer) {
+                if(commandOrigin == null) reviewTherapyTimer(command.minutes)
+                else tell("Open HeySig on the phone to review and start this timed Therapy request. Nothing sent.",true)
+                return
+            }
             if(command is SleepCommand.Now) { runSleep(command.sleep);return }
             if(command==SleepCommand.Enable) { tell(AutomaticSleepScheduler(this).enable(),true);return }
             if(command==SleepCommand.Disable) { val result=AutomaticSleepScheduler(this).disable();SleepReminders(this).setEnabled(false);tell(result,true);return }
